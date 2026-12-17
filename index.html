@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>محاضراتي</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1d2330;--muted:#6b7280;--accent:#2563eb;--line:#e5e7eb;--danger:#dc2626}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1218;--card:#1a1f2a;--text:#e8ebf0;--muted:#9aa3b2;--accent:#60a5fa;--line:#2a3140;--danger:#f87171}}
+:root[data-theme="dark"]{--bg:#0f1218;--card:#1a1f2a;--text:#e8ebf0;--muted:#9aa3b2;--accent:#60a5fa;--line:#2a3140;--danger:#f87171}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:var(--bg);color:var(--text);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);line-height:1.6}
+header{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:14px 16px;z-index:5}
+header h1{margin:0;font-size:20px}
+main{max-width:720px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+h2{font-size:17px;margin:0 0 10px}
+h3{font-size:15px;margin:12px 0 6px;color:var(--accent)}
+input,select,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;margin-bottom:8px}
+textarea{min-height:90px;resize:vertical}
+button,.btn{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 14px;font:inherit;cursor:pointer;text-decoration:none;display:inline-block}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
+button.danger{background:transparent;color:var(--danger);border:1px solid var(--line)}
+.file{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.file span.name{word-break:break-word;flex:1;min-width:140px}
+.tag{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-inline-start:6px}
+.muted{color:var(--muted);font-size:14px}
+.actions{display:flex;gap:6px}
+.search{margin-bottom:14px}
+.note{white-space:pre-wrap;background:var(--bg);border-radius:8px;padding:10px;margin-top:6px;font-size:15px}
+</style>
+</head>
+<body>
+<header><h1>📚 محاضراتي</h1></header>
+<main>
+
+<div class="card">
+  <h2>إضافة مادة</h2>
+  <select id="subjectSelect"></select>
+  <input id="newSubject" placeholder="أو اكتب اسم مادة جديدة">
+  <input id="lectureTitle" placeholder="عنوان المحاضرة، مثال: المحاضرة 3 - المشتقات">
+  <input id="files" type="file" multiple accept="application/pdf,image/*,video/*,text/*,.txt,.md">
+  <textarea id="noteText" placeholder="أو اكتب ملاحظة نصية هنا"></textarea>
+  <button id="saveBtn">حفظ</button>
+  <p class="muted" id="status"></p>
+  <p class="muted">الفيديوهات الكبيرة تأخذ مساحة كبيرة من جهازك، والملفات تُحفظ على هذا الجهاز فقط.</p>
+</div>
+
+<input class="search" id="searchBox" placeholder="🔍 ابحث عن مادة أو محاضرة أو ملف">
+<div id="library"></div>
+
+</main>
+<script>
+const DB_NAME = 'uni-lectures', STORE = 'files';
+let items = [];
+const urls = [];
+
+function openDB(){
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(DB_NAME, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'id' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function loadAll(){
+  const db = await openDB();
+  return new Promise(res => {
+    const q = db.transaction(STORE).objectStore(STORE).getAll();
+    q.onsuccess = () => res(q.result);
+  });
+}
+async function saveItem(obj){
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const t = db.transaction(STORE, 'readwrite');
+    t.objectStore(STORE).put(obj);
+    t.oncomplete = res;
+    t.onerror = () => rej(t.error);
+  });
+}
+async function deleteItem(id){
+  const db = await openDB();
+  return new Promise(res => {
+    const t = db.transaction(STORE, 'readwrite');
+    t.objectStore(STORE).delete(id);
+    t.oncomplete = res;
+  });
+}
+
+function kindOf(type, name){
+  if (type.startsWith('application/pdf')) return 'PDF';
+  if (type.startsWith('image/')) return 'صورة';
+  if (type.startsWith('video/')) return 'فيديو';
+  if (type.startsWith('text/') || /\.(txt|md)$/i.test(name)) return 'نص';
+  return 'ملف';
+}
+
+function el(tag, props = {}, children = []){
+  const e = document.createElement(tag);
+  Object.entries(props).forEach(([k, v]) => {
+    if (k === 'class') e.className = v;
+    else if (k === 'onclick') e.onclick = v;
+    else e[k] = v;
+  });
+  children.forEach(c => e.append(c));
+  return e;
+}
+
+function refreshSubjectOptions(){
+  const sel = document.getElementById('subjectSelect');
+  const subjects = [...new Set(items.map(i => i.subject))].sort();
+  sel.innerHTML = '';
+  sel.append(el('option', { value: '', textContent: 'اختر مادة موجودة' }));
+  subjects.forEach(s => sel.append(el('option', { value: s, textContent: s })));
+}
+
+function render(){
+  urls.splice(0).forEach(u => URL.revokeObjectURL(u));
+  const q = document.getElementById('searchBox').value.trim().toLowerCase();
+  const lib = document.getElementById('library');
+  lib.innerHTML = '';
+
+  const filtered = items.filter(i =>
+    !q || [i.subject, i.lecture, i.name].some(v => (v || '').toLowerCase().includes(q)));
+
+  if (!filtered.length){
+    lib.append(el('p', { className: 'muted', textContent: items.length ? 'لا توجد نتائج.' : 'لم تُضف أي محاضرات بعد.' }));
+    return;
+  }
+
+  const tree = {};
+  filtered.forEach(i => {
+    tree[i.subject] = tree[i.subject] || {};
+    tree[i.subject][i.lecture] = tree[i.subject][i.lecture] || [];
+    tree[i.subject][i.lecture].push(i);
+  });
+
+  Object.keys(tree).sort().forEach(subject => {
+    const subjectCard = el('div', { className: 'card' }, [el('h2', { textContent: subject })]);
+    Object.keys(tree[subject]).sort().forEach(lecture => {
+      const list = el('div', {}, [el('h3', { textContent: lecture })]);
+      tree[subject][lecture].forEach(f => {
+        const row = el('div', { className: 'file' }, [
+          el('span', { className: 'name', textContent: f.name }),
+          el('span', { className: 'tag', textContent: kindOf(f.type, f.name) })
+        ]);
+        const actions = el('div', { className: 'actions' });
+        if (f.isNote){
+          const note = el('div', { className: 'note', textContent: f.text });
+          actions.append(el('button', {
+            className: 'ghost', textContent: 'نسخ',
+            onclick: () => navigator.clipboard?.writeText(f.text)
+          }));
+          row.append(actions);
+          list.append(row, note);
+        } else {
+          const url = URL.createObjectURL(f.blob);
+          urls.push(url);
+          actions.append(el('a', { className: 'btn', href: url, download: f.name, textContent: 'تنزيل' }));
+          row.append(actions);
+          list.append(row);
+        }
+        const del = el('button', {
+          className: 'danger', textContent: 'حذف',
+          onclick: async () => {
+            if (!confirm('حذف هذا الملف؟')) return;
+            await deleteItem(f.id);
+            items = await loadAll();
+            refreshSubjectOptions(); render();
+          }
+        });
+        actions.append(del);
+      });
+      subjectCard.append(list);
+    });
+    lib.append(subjectCard);
+  });
+}
+
+document.getElementById('saveBtn').onclick = async () => {
+  const status = document.getElementById('status');
+  const subject = document.getElementById('newSubject').value.trim() ||
+                  document.getElementById('subjectSelect').value;
+  const lecture = document.getElementById('lectureTitle').value.trim();
+  const fileList = [...document.getElementById('files').files];
+  const note = document.getElementById('noteText').value.trim();
+
+  if (!subject || !lecture){ status.textContent = 'اكتب اسم المادة وعنوان المحاضرة.'; return; }
+  if (!fileList.length && !note){ status.textContent = 'أضف ملفاً أو ملاحظة نصية.'; return; }
+
+  status.textContent = 'جارٍ الحفظ...';
+  try {
+    for (const f of fileList){
+      await saveItem({
+        id: crypto.randomUUID(), subject, lecture,
+        name: f.name, type: f.type || 'application/octet-stream',
+        blob: f, isNote: false, addedAt: Date.now()
+      });
+    }
+    if (note){
+      await saveItem({
+        id: crypto.randomUUID(), subject, lecture,
+        name: 'ملاحظة', type: 'text/plain',
+        text: note, isNote: true, addedAt: Date.now()
+      });
+    }
+    items = await loadAll();
+    document.getElementById('files').value = '';
+    document.getElementById('noteText').value = '';
+    document.getElementById('lectureTitle').value = '';
+    document.getElementById('newSubject').value = '';
+    status.textContent = 'تم الحفظ ✓';
+    refreshSubjectOptions(); render();
+  } catch (e){
+    status.textContent = 'تعذر الحفظ، قد تكون مساحة الجهاز ممتلئة.';
+  }
+};
+
+document.getElementById('searchBox').oninput = render;
+
+(async () => {
+  try {
+    items = await loadAll();
+  } catch (e){
+    items = [];
+  }
+  refreshSubjectOptions();
+  render();
+})();
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
+}
+</script>
+</body>
+</html>
